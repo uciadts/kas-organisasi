@@ -10,6 +10,11 @@ try {
     exit('Gagal terhubung ke database.');
 }
 
+// Bukti transaksi disimpan di folder upload (volume uploads_data), di luar folder web.
+const MAKS_UKURAN = 2 * 1024 * 1024; // 2 MB
+const TIPE_BOLEH = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf'];
+$folderUpload = getenv('UPLOAD_DIR') ?: '/var/www/uploads';
+
 $error = '';
 $old = ['jenis' => 'pemasukan', 'keterangan' => '', 'nominal' => ''];
 
@@ -19,24 +24,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $nominal = filter_var($_POST['nominal'] ?? '', FILTER_VALIDATE_INT);
     $old = ['jenis' => $jenis, 'keterangan' => $keterangan, 'nominal' => $_POST['nominal'] ?? ''];
 
-    if (!in_array($jenis, ['pemasukan', 'pengeluaran'], true)) {
+    if (empty($_POST) && empty($_FILES) && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        // Kiriman melebihi batas post_max_size PHP, sehingga seluruh isi form dibuang.
+        $error = 'Ukuran file terlalu besar (maksimal 2 MB).';
+    } elseif (!in_array($jenis, ['pemasukan', 'pengeluaran'], true)) {
         $error = 'Jenis transaksi tidak valid.';
     } elseif ($keterangan === '' || strlen($keterangan) > 100) {
         $error = 'Keterangan wajib diisi (maksimal 100 karakter).';
     } elseif ($nominal === false || $nominal <= 0) {
         $error = 'Nominal harus berupa angka lebih dari 0.';
     } else {
-        // Pilih database tujuan berdasarkan jenis transaksi (nama tabel dari daftar tetap, bukan dari input).
-        if ($jenis === 'pemasukan') {
-            $stmt = $dbMasuk->prepare('INSERT INTO pemasukan (keterangan, nominal, dibuat) VALUES (?, ?, ?)');
-        } else {
-            $stmt = $dbKeluar->prepare('INSERT INTO pengeluaran (keterangan, nominal, dibuat) VALUES (?, ?, ?)');
+        // Proses file bukti (opsional): cek ukuran dan tipe asli file, lalu simpan dengan nama acak.
+        $namaFile = null;
+        $namaAsli = null;
+        $f = $_FILES['bukti'] ?? null;
+        if ($f !== null && $f['error'] !== UPLOAD_ERR_NO_FILE) {
+            if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE || $f['size'] > MAKS_UKURAN) {
+                $error = 'Ukuran file maksimal 2 MB.';
+            } elseif ($f['error'] !== UPLOAD_ERR_OK) {
+                $error = 'Upload file gagal. Coba lagi.';
+            } else {
+                $tipe = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
+                if (!isset(TIPE_BOLEH[$tipe])) {
+                    $error = 'Tipe file harus JPG, PNG, atau PDF.';
+                } else {
+                    $namaFile = bin2hex(random_bytes(16)) . '.' . TIPE_BOLEH[$tipe];
+                    if (move_uploaded_file($f['tmp_name'], $folderUpload . '/' . $namaFile)) {
+                        $namaAsli = mb_substr(basename($f['name']), 0, 100);
+                        if (!mb_check_encoding($namaAsli, 'UTF-8')) {
+                            $namaAsli = 'bukti.' . TIPE_BOLEH[$tipe];
+                        }
+                    } else {
+                        $namaFile = null;
+                        $error = 'File tidak bisa disimpan di server.';
+                    }
+                }
+            }
         }
-        $dibuat = date('Y-m-d H:i:s');
-        $stmt->bind_param('sis', $keterangan, $nominal, $dibuat);
-        $stmt->execute();
-        header('Location: /');
-        exit;
+
+        if ($error === '') {
+            // Pilih database tujuan berdasarkan jenis transaksi (nama tabel dari daftar tetap, bukan dari input).
+            if ($jenis === 'pemasukan') {
+                $stmt = $dbMasuk->prepare('INSERT INTO pemasukan (keterangan, nominal, bukti, bukti_nama, dibuat) VALUES (?, ?, ?, ?, ?)');
+            } else {
+                $stmt = $dbKeluar->prepare('INSERT INTO pengeluaran (keterangan, nominal, bukti, bukti_nama, dibuat) VALUES (?, ?, ?, ?, ?)');
+            }
+            $dibuat = date('Y-m-d H:i:s');
+            try {
+                $stmt->bind_param('sisss', $keterangan, $nominal, $namaFile, $namaAsli, $dibuat);
+                $stmt->execute();
+            } catch (Throwable $e) {
+                if ($namaFile !== null) { @unlink($folderUpload . '/' . $namaFile); }
+                throw $e;
+            }
+            header('Location: /');
+            exit;
+        }
     }
 }
 
@@ -48,7 +91,7 @@ $saldo = $masuk - $keluar;
 // Riwayat: gabungkan isi kedua database, lalu urutkan dari yang terbaru.
 $daftar = [];
 foreach ([['pemasukan', $dbMasuk], ['pengeluaran', $dbKeluar]] as [$namaTabel, $koneksi]) {
-    $hasil = $koneksi->query("SELECT keterangan, nominal, dibuat FROM $namaTabel");
+    $hasil = $koneksi->query("SELECT keterangan, nominal, bukti, bukti_nama, dibuat FROM $namaTabel");
     while ($r = $hasil->fetch_assoc()) {
         $r['jenis'] = $namaTabel;
         $daftar[] = $r;
@@ -90,6 +133,12 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
     .ic.keluar { background: var(--red-bg); color: var(--red); }
     .label { color: var(--muted); font-size: .85rem; }
     .src { color: var(--muted); font-size: .72rem; margin-top: 2px; }
+    .field small { font-weight: 400; color: var(--muted); }
+    .field .hint { display: block; font-size: .75rem; margin-top: 4px; }
+    input[type=file] { width: 100%; font: inherit; font-size: .85rem; padding: 8px 10px;
+            border: 1px dashed #cbd5e1; border-radius: 10px; background: #f8fafc; }
+    .lampir { color: var(--primary); font-weight: 600; text-decoration: none; }
+    .lampir:hover { text-decoration: underline; }
     .value { font-size: 1.4rem; font-weight: 700; }
     .masuk-t { color: var(--green); }
     .keluar-t { color: var(--red); }
@@ -157,7 +206,7 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
       <div class="card">
         <h2>Tambah transaksi</h2>
         <?php if ($error): ?><div class="alert"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-        <form method="post">
+        <form method="post" enctype="multipart/form-data">
           <div class="seg">
             <input type="radio" name="jenis" id="j1" value="pemasukan" <?= $old['jenis'] === 'pengeluaran' ? '' : 'checked' ?>>
             <label for="j1">Pemasukan</label>
@@ -169,6 +218,10 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
           </label>
           <label class="field"><span>Nominal</span>
             <span class="money"><b>Rp</b><input type="number" name="nominal" placeholder="0" min="1" value="<?= htmlspecialchars((string) $old['nominal']) ?>"></span>
+          </label>
+          <label class="field"><span>Bukti transaksi <small>(opsional)</small></span>
+            <input type="file" name="bukti" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf">
+            <small class="hint">JPG, PNG, atau PDF. Maksimal 2 MB.</small>
           </label>
           <button type="submit">Simpan transaksi</button>
         </form>
@@ -186,7 +239,7 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
               <span class="ic <?= $in ? 'masuk' : 'keluar' ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="<?= $in ? 'M12 19V5M5 12l7-7 7 7' : 'M12 5v14M19 12l-7 7-7-7' ?>"/></svg></span>
               <div class="meta">
                 <div class="ket"><?= htmlspecialchars($r['keterangan']) ?></div>
-                <div class="tgl"><?= date('d/m/Y', strtotime($r['dibuat'])) ?> &middot; <?= htmlspecialchars($r['jenis']) ?></div>
+                <div class="tgl"><?= date('d/m/Y', strtotime($r['dibuat'])) ?> &middot; <?= htmlspecialchars($r['jenis']) ?><?php if ($r['bukti']): ?> &middot; <a class="lampir" href="/bukti.php?f=<?= urlencode($r['bukti']) ?>" target="_blank" rel="noopener" title="<?= htmlspecialchars((string) $r['bukti_nama']) ?>">Lihat bukti</a><?php endif; ?></div>
               </div>
               <div class="amt <?= $in ? 'masuk-t' : 'keluar-t' ?>"><?= ($in ? '+ ' : '- ') . rp($r['nominal']) ?></div>
             </li>

@@ -5,7 +5,9 @@ services:
       - "8080:80"
     volumes:
       - ./app:/var/www/html
+      - uploads_data:/var/www/uploads
     environment:
+      UPLOAD_DIR: /var/www/uploads
       DB_USER: app
       DB_PASSWORD: ${DB_PASSWORD}
       DB_MASUK_HOST: db-masuk
@@ -53,3 +55,4 @@ services:
 volumes:
   db_masuk_data:
   db_keluar_data:
+  uploads_data:

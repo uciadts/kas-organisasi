@@ -1,13 +1,14 @@
 # Laporan Pengujian
 
-Stack yang sama (`web` berbasis php:8.3-apache dan `db` berbasis mysql:8.4) diuji di dua lingkungan.
+Pengujian dilakukan dalam dua tahap. Tahap 1 menguji versi awal aplikasi (service `web` dan satu service `db`) di Docker Desktop dan di VM Ubuntu. Tahap 2 menguji versi akhir setelah arahan dosen pada 1 Desember 2026: database dipisah menjadi `db-masuk` dan `db-keluar`, dan ditambah fitur upload bukti transaksi.
 
-| Lingkungan | Tanggal | Alamat | Bukti |
-|---|---|---|---|
-| Docker Desktop di Windows | 26 November 2026 | `http://localhost:8080` | [bukti/](bukti/) |
-| VM Ubuntu Server 24.04 LTS (VirtualBox, jaringan bridged) dengan Docker Engine dan Compose v5.8.0 | 27 November 2026 | `http://192.168.1.16:8080` | [bukti-vm/](bukti-vm/) |
+| Tahap | Lingkungan | Tanggal | Alamat | Bukti |
+|---|---|---|---|---|
+| 1 (versi awal) | Docker Desktop di Windows | 26 November 2026 | `http://localhost:8080` | [bukti/](bukti/) |
+| 1 (versi awal) | VM Ubuntu Server 24.04 LTS (VirtualBox, jaringan bridged) dengan Docker Engine dan Compose v5.8.0 | 27 November 2026 | `http://192.168.1.16:8080` | [bukti-vm/](bukti-vm/) |
+| 2 (versi akhir) | Docker Desktop di Windows | 1 Desember 2026 | `http://localhost:8080` | [bukti-v2/](bukti-v2/) |
 
-## Ringkasan
+## Ringkasan tahap 1 (versi awal)
 
 | No | Skenario | Docker Desktop | VM Ubuntu |
 |---|---|---|---|
@@ -17,7 +18,20 @@ Stack yang sama (`web` berbasis php:8.3-apache dan `db` berbasis mysql:8.4) diuj
 | 4 | Persistensi data | Lulus | Lulus |
 | 5 | Validasi input | Lulus | Tidak diuji ulang (kode aplikasi sama) |
 
-# Bagian A. Docker Desktop (Windows)
+## Ringkasan tahap 2 (versi akhir: dua database dan upload)
+
+| No | Skenario | Docker Desktop |
+|---|---|---|
+| C1 | Tambah transaksi dan hitung saldo dari dua database | Lulus |
+| C2 | Pemasukan dan pengeluaran tersimpan di container yang berbeda | Lulus |
+| C3 | Upload bukti transaksi dan buka kembali | Lulus |
+| C4 | File bukti tersimpan di dalam container (volume) | Lulus |
+| C5 | Persistensi data dan file setelah `down` dan `up -d` | Lulus |
+| C6 | Penolakan file bertipe salah dan file lebih dari 2 MB | Lulus |
+
+Validasi nominal dan keterangan kosong tidak diuji ulang pada tahap 2 karena kodenya tidak berubah.
+
+# Bagian A. Docker Desktop (Windows), tahap 1
 
 ## Kondisi awal
 
@@ -67,7 +81,7 @@ Stack dijalankan dengan `docker compose up -d`. `web` berstatus Up dan `db` bers
 
 ![Validasi](bukti/05-validasi.png)
 
-# Bagian B. VM Ubuntu Server
+# Bagian B. VM Ubuntu Server, tahap 1
 
 Proyek diambil dari repositori dengan `git clone`, file `.env` dibuat di VM, lalu stack dijalankan dengan `docker compose up -d --build`. Database di VM berdiri sendiri, jadi datanya berbeda dari Docker Desktop (mulai dari 2 transaksi awal pada `init.sql`).
 
@@ -108,3 +122,73 @@ Tangkapan layar `down` diambil saat `up -d` masih menunggu database siap, karena
 ![up di VM](bukti-vm/vm-04b-up.png)
 
 ![Data tetap ada di VM](bukti-vm/vm-05-data-tetap.png)
+
+# Bagian C. Docker Desktop (Windows), tahap 2: dua database dan upload
+
+Tanggal pengujian: 1 Desember 2026. Stack berisi tiga service: `web`, `db-masuk`, dan `db-keluar`, ditambah volume `uploads_data` untuk file bukti. Database memakai volume baru, sehingga dimulai dari data awal pada `init-masuk.sql` (pemasukan Rp 500.000) dan `init-keluar.sql` (pengeluaran Rp 75.000).
+
+## Kondisi awal
+
+Stack dijalankan dengan `docker compose up -d`. `web` berstatus Up, sedangkan `db-masuk` dan `db-keluar` berstatus healthy. Port 3306 kedua database tidak dipublikasikan ke host.
+
+![docker compose ps](bukti-v2/01-compose-ps.png)
+
+## Skenario C1: Tambah transaksi dan hitung saldo
+
+- **Langkah:** tambah pemasukan `Iuran Desember` Rp 100.000 dan pengeluaran `Beli spanduk` Rp 30.000 (tanpa file bukti).
+- **Diharapkan:** kedua transaksi muncul di riwayat, dan saldo sama dengan total pemasukan dikurangi total pengeluaran.
+- **Hasil:** 4 transaksi. Total pemasukan Rp 600.000 (ditandai `database: db-masuk`) dan total pengeluaran Rp 105.000 (ditandai `database: db-keluar`), sehingga saldo Rp 495.000 (600.000 − 105.000 = 495.000).
+
+![Halaman dengan 4 transaksi](bukti-v2/02-halaman-saldo.png)
+
+## Skenario C2: Data tersimpan di dua container yang berbeda
+
+- **Langkah:** jalankan query langsung di masing-masing container database:
+  - `docker compose exec db-masuk mysql -u app -p kas_masuk -e "SELECT id, keterangan, nominal FROM pemasukan;"`
+  - `docker compose exec db-keluar mysql -u app -p kas_keluar -e "SELECT id, keterangan, nominal FROM pengeluaran;"`
+- **Diharapkan:** pemasukan hanya ada di `db-masuk` dan pengeluaran hanya di `db-keluar`.
+- **Hasil:** `db-masuk` berisi `Iuran awal anggota` (500000) dan `Iuran Desember` (100000). `db-keluar` berisi `Beli alat tulis` (75000) dan `Beli spanduk` (30000).
+
+![Isi kedua database](bukti-v2/03-db-terpisah.png)
+
+## Skenario C3: Upload bukti transaksi
+
+- **Langkah:** pada form tersedia kolom **Bukti transaksi (opsional)**. Pilih Pengeluaran, isi keterangan `Beli kertas HVS` dan nominal `25000`, lampirkan satu file PDF, lalu klik **Simpan transaksi**. Setelah itu klik tautan **Lihat bukti**.
+- **Diharapkan:** transaksi tersimpan dengan tautan bukti, dan file dapat dibuka kembali.
+- **Hasil:** baris `Beli kertas HVS - Rp 25.000` muncul paling atas dengan tautan **Lihat bukti**. Jumlah transaksi menjadi 5, total pengeluaran Rp 130.000, dan saldo Rp 470.000 (600.000 − 130.000 = 470.000). File PDF terbuka di tab baru melalui `bukti.php`.
+
+![Form dengan kolom bukti](bukti-v2/04-form-upload.png)
+
+![Transaksi dengan tautan Lihat bukti](bukti-v2/05-upload-berhasil.png)
+
+![File bukti terbuka](bukti-v2/06-bukti-terbuka.png)
+
+## Skenario C4: File bukti tersimpan di dalam container
+
+- **Langkah:** jalankan `docker compose exec web ls -l /var/www/uploads` dan `docker volume ls`.
+- **Diharapkan:** file bukti ada di folder upload pada container `web`, dan volume `uploads_data` terdaftar di Docker.
+- **Hasil:** folder berisi satu file PDF berukuran 1.406.480 byte dengan nama acak (`129614cc…ec6.pdf`) milik pengguna `www-data`. Daftar volume memuat `kas-organisasi_uploads_data`, `kas-organisasi_db_masuk_data`, dan `kas-organisasi_db_keluar_data`. Volume lain pada daftar berasal dari versi awal dan dari proyek praktikum lain.
+
+![File di dalam container](bukti-v2/07-file-di-container.png)
+
+## Skenario C5: Persistensi data dan file
+
+- **Langkah:** jalankan `docker compose down`, `docker compose ps`, lalu `docker compose up -d`. Muat ulang halaman dan klik **Lihat bukti** lagi.
+- **Diharapkan:** data di kedua database dan file bukti masih ada.
+- **Hasil:** `down` menghapus ketiga container dan jaringannya, dan `docker compose ps` kosong. Setelah `up -d`, kedua database berstatus healthy dan `web` berjalan. Halaman menampilkan 5 transaksi dengan saldo Rp 470.000, dan file bukti yang sama (nama acak sama) tetap bisa dibuka, karena data tersimpan di volume `db_masuk_data`, `db_keluar_data`, dan `uploads_data`.
+
+![down dan up](bukti-v2/08-down-up.png)
+
+![Data tetap ada](bukti-v2/09-data-tetap.png)
+
+![File bukti tetap bisa dibuka](bukti-v2/10-bukti-tetap.png)
+
+## Skenario C6: Penolakan file yang tidak valid
+
+- **Langkah:** (a) unggah file selain JPG, PNG, atau PDF; (b) unggah file berukuran lebih dari 2 MB.
+- **Diharapkan:** kedua file ditolak dengan pesan kesalahan dan tidak ada transaksi yang tersimpan.
+- **Hasil:** (a) muncul pesan "Tipe file harus JPG, PNG, atau PDF." (b) muncul pesan "Ukuran file maksimal 2 MB." Pada keduanya jumlah transaksi tetap 5 dan saldo tetap Rp 470.000.
+
+![File bertipe salah ditolak](bukti-v2/11-tolak-tipe.png)
+
+![File terlalu besar ditolak](bukti-v2/12-tolak-ukuran.png)
