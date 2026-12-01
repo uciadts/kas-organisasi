@@ -1,8 +1,10 @@
 <?php
 date_default_timezone_set('Asia/Makassar');
 
+// Dua database terpisah: pemasukan di container db-masuk, pengeluaran di container db-keluar.
 try {
-    $db = new mysqli(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASSWORD'), getenv('DB_NAME'));
+    $dbMasuk = new mysqli(getenv('DB_MASUK_HOST'), getenv('DB_USER'), getenv('DB_PASSWORD'), getenv('DB_MASUK_NAME'));
+    $dbKeluar = new mysqli(getenv('DB_KELUAR_HOST'), getenv('DB_USER'), getenv('DB_PASSWORD'), getenv('DB_KELUAR_NAME'));
 } catch (mysqli_sql_exception $e) {
     http_response_code(500);
     exit('Gagal terhubung ke database.');
@@ -24,23 +26,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($nominal === false || $nominal <= 0) {
         $error = 'Nominal harus berupa angka lebih dari 0.';
     } else {
-        $tanggal = date('Y-m-d');
-        $stmt = $db->prepare('INSERT INTO transaksi (jenis, keterangan, nominal, tanggal) VALUES (?, ?, ?, ?)');
-        $stmt->bind_param('ssis', $jenis, $keterangan, $nominal, $tanggal);
+        // Pilih database tujuan berdasarkan jenis transaksi (nama tabel dari daftar tetap, bukan dari input).
+        if ($jenis === 'pemasukan') {
+            $stmt = $dbMasuk->prepare('INSERT INTO pemasukan (keterangan, nominal, dibuat) VALUES (?, ?, ?)');
+        } else {
+            $stmt = $dbKeluar->prepare('INSERT INTO pengeluaran (keterangan, nominal, dibuat) VALUES (?, ?, ?)');
+        }
+        $dibuat = date('Y-m-d H:i:s');
+        $stmt->bind_param('sis', $keterangan, $nominal, $dibuat);
         $stmt->execute();
         header('Location: /');
         exit;
     }
 }
 
-$tot = $db->query("SELECT
-    COALESCE(SUM(IF(jenis = 'pemasukan', nominal, 0)), 0) AS masuk,
-    COALESCE(SUM(IF(jenis = 'pengeluaran', nominal, 0)), 0) AS keluar
-  FROM transaksi")->fetch_assoc();
-$masuk = (int) $tot['masuk'];
-$keluar = (int) $tot['keluar'];
+// Total diambil dari masing-masing database.
+$masuk = (int) $dbMasuk->query('SELECT COALESCE(SUM(nominal), 0) AS t FROM pemasukan')->fetch_assoc()['t'];
+$keluar = (int) $dbKeluar->query('SELECT COALESCE(SUM(nominal), 0) AS t FROM pengeluaran')->fetch_assoc()['t'];
 $saldo = $masuk - $keluar;
-$daftar = $db->query('SELECT tanggal, jenis, keterangan, nominal FROM transaksi ORDER BY id DESC');
+
+// Riwayat: gabungkan isi kedua database, lalu urutkan dari yang terbaru.
+$daftar = [];
+foreach ([['pemasukan', $dbMasuk], ['pengeluaran', $dbKeluar]] as [$namaTabel, $koneksi]) {
+    $hasil = $koneksi->query("SELECT keterangan, nominal, dibuat FROM $namaTabel");
+    while ($r = $hasil->fetch_assoc()) {
+        $r['jenis'] = $namaTabel;
+        $daftar[] = $r;
+    }
+}
+usort($daftar, fn($a, $b) => strcmp($b['dibuat'], $a['dibuat']));
 
 function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
 ?>
@@ -75,6 +89,7 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
     .ic.masuk { background: var(--green-bg); color: var(--green); }
     .ic.keluar { background: var(--red-bg); color: var(--red); }
     .label { color: var(--muted); font-size: .85rem; }
+    .src { color: var(--muted); font-size: .72rem; margin-top: 2px; }
     .value { font-size: 1.4rem; font-weight: 700; }
     .masuk-t { color: var(--green); }
     .keluar-t { color: var(--red); }
@@ -130,11 +145,11 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
     <div class="stats">
       <div class="card stat">
         <span class="ic masuk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
-        <div><div class="label">Total pemasukan</div><div class="value masuk-t"><?= rp($masuk) ?></div></div>
+        <div><div class="label">Total pemasukan</div><div class="value masuk-t"><?= rp($masuk) ?></div><div class="src">database: db-masuk</div></div>
       </div>
       <div class="card stat">
         <span class="ic keluar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg></span>
-        <div><div class="label">Total pengeluaran</div><div class="value keluar-t"><?= rp($keluar) ?></div></div>
+        <div><div class="label">Total pengeluaran</div><div class="value keluar-t"><?= rp($keluar) ?></div><div class="src">database: db-keluar</div></div>
       </div>
     </div>
 
@@ -160,22 +175,22 @@ function rp($n) { return 'Rp ' . number_format($n, 0, ',', '.'); }
       </div>
 
       <div class="card">
-        <h2>Riwayat transaksi <span class="count"><?= $daftar->num_rows ?> transaksi</span></h2>
+        <h2>Riwayat transaksi <span class="count"><?= count($daftar) ?> transaksi</span></h2>
         <ul class="list">
-          <?php if ($daftar->num_rows === 0): ?>
+          <?php if (count($daftar) === 0): ?>
             <li class="empty">Belum ada transaksi.</li>
           <?php endif; ?>
-          <?php while ($r = $daftar->fetch_assoc()): ?>
+          <?php foreach ($daftar as $r): ?>
             <?php $in = $r['jenis'] === 'pemasukan'; ?>
             <li class="row">
               <span class="ic <?= $in ? 'masuk' : 'keluar' ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="<?= $in ? 'M12 19V5M5 12l7-7 7 7' : 'M12 5v14M19 12l-7 7-7-7' ?>"/></svg></span>
               <div class="meta">
                 <div class="ket"><?= htmlspecialchars($r['keterangan']) ?></div>
-                <div class="tgl"><?= date('d/m/Y', strtotime($r['tanggal'])) ?> &middot; <?= htmlspecialchars($r['jenis']) ?></div>
+                <div class="tgl"><?= date('d/m/Y', strtotime($r['dibuat'])) ?> &middot; <?= htmlspecialchars($r['jenis']) ?></div>
               </div>
               <div class="amt <?= $in ? 'masuk-t' : 'keluar-t' ?>"><?= ($in ? '+ ' : '- ') . rp($r['nominal']) ?></div>
             </li>
-          <?php endwhile; ?>
+          <?php endforeach; ?>
         </ul>
       </div>
     </div>

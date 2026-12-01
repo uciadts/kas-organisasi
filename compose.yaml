@@ -6,27 +6,50 @@ services:
     volumes:
       - ./app:/var/www/html
     environment:
-      DB_HOST: db
-      DB_NAME: kas
       DB_USER: app
       DB_PASSWORD: ${DB_PASSWORD}
+      DB_MASUK_HOST: db-masuk
+      DB_MASUK_NAME: kas_masuk
+      DB_KELUAR_HOST: db-keluar
+      DB_KELUAR_NAME: kas_keluar
     depends_on:
-      db:
+      db-masuk:
         condition: service_healthy
-  db:
+      db-keluar:
+        condition: service_healthy
+
+  db-masuk:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
-      MYSQL_DATABASE: kas
+      MYSQL_DATABASE: kas_masuk
       MYSQL_USER: app
       MYSQL_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - db_data:/var/lib/mysql
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - db_masuk_data:/var/lib/mysql
+      - ./init-masuk.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 20
+
+  db-keluar:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: kas_keluar
+      MYSQL_USER: app
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db_keluar_data:/var/lib/mysql
+      - ./init-keluar.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
 volumes:
-  db_data:
+  db_masuk_data:
+  db_keluar_data:
