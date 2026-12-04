@@ -56,4 +56,4 @@ Pemasukan dan pengeluaran disimpan di dua container database yang terpisah, masi
 
 ## Catatan host
 
-Versi awal (satu database) diuji di Docker Desktop (Windows) dan di VM Ubuntu Server 24.04 LTS (VirtualBox). Versi akhir (dua database dan upload) diuji di Docker Desktop. File Compose yang sama dapat dipakai di kedua host. Hasilnya ada di [pengujian.md](pengujian.md).
+Versi awal (satu database) diuji di Docker Desktop (Windows) dan di VM Ubuntu Server 24.04 LTS (VirtualBox). Versi akhir (dua database dan upload) diuji di Docker Desktop dan di VM yang sama. File Compose yang sama dapat dipakai di kedua host. Hasilnya ada di [pengujian.md](pengujian.md).

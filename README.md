@@ -55,7 +55,7 @@ Jalankan `docker compose down`. Data tetap tersimpan di volume. Jangan menambah 
 - `init-masuk.sql`: skema tabel `pemasukan` dan data awal (hanya dijalankan saat volume masih kosong)
 - `init-keluar.sql`: skema tabel `pengeluaran` dan data awal (hanya dijalankan saat volume masih kosong)
 - `.env.example`: contoh variabel lingkungan (password diisi di `.env`, tidak diunggah)
-- `docs/`: diagram arsitektur, petunjuk demo, laporan pengujian, dan folder `bukti/`, `bukti-vm/`, `bukti-v2/` berisi tangkapan layar
+- `docs/`: diagram arsitektur, petunjuk demo, laporan pengujian, dan folder `bukti/`, `bukti-vm/`, `bukti-v2/`, `bukti-vm-v2/` berisi tangkapan layar
 
 ## Pengujian
 
@@ -72,7 +72,7 @@ Jalankan `docker compose down`. Data tetap tersimpan di volume. Jangan menambah 
 | 9 | `docker compose down` lalu `docker compose up -d` | Data di kedua database dan file bukti masih ada |
 | 10 | Upload file bertipe lain atau lebih dari 2 MB | Ditolak dengan pesan kesalahan |
 
-Hasil pengujian beserta tangkapan layar ada di [docs/pengujian.md](docs/pengujian.md): versi awal (satu database) di Docker Desktop dan VM Ubuntu Server, serta versi akhir (dua database dan upload) di Docker Desktop.
+Hasil pengujian beserta tangkapan layar ada di [docs/pengujian.md](docs/pengujian.md): versi awal (satu database) di Docker Desktop dan VM Ubuntu Server, serta versi akhir (dua database dan upload) di Docker Desktop dan VM Ubuntu Server.
 
 ## Catatan
 
